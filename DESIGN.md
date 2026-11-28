@@ -4,13 +4,14 @@
 - we might not always have an absolute time. perhaps just time since boot.
 - ideally append only so we can keep a small memory footprint.
 - binary for size and speed
-- record ids are ULEB128: https://en.wikipedia.org/wiki/LEB128
+- record ids are ULEB128 (canonical, capped at 2 bytes: IDs 1..16383): https://en.wikipedia.org/wiki/LEB128
 - for now lets assume that all records are fixed length.
 - datatypes: `u8,u16,u32,u64,i8,i16,i32,i64,f32,f64,bool,char` and fixed len array types: e.g. `u8[16]`
 	- bool is one byte, 0x00 is false, 0x01 is true.
 	- `char[N]`: N bytes ASCII/UTF-8, right-padded with 0x00; no trailing 0x00 required when length == N
 	- IEEE 754 floats
-- a device could make it easier for itself by writing a time_sync record at the start even if it doesnt know the anchor time and then acquire the anchor time later on and overwrite the initial time_sync. Then when we parse it, we can work out the absolute timestamps for all records in the first pass.
+- one monotonic `ts` epoch per file: always start a new `.hssf` file on boot (or when rotating files) so relative time never resets inside a file.
+- every record (both reserved and user records) must have `ts:u64` as its first field.
 - all structs must be tightly packed with no padding.
 - CRC-32/ISO-HDLC (poly 0x04C11DB7, init 0xFFFFFFFF, refin=true, refout=true, xorout 0xFFFFFFFF; matches zlib.crc32).
 - This specification document can be improved for the initial implementation. the goal is that this is very easy to implement with few edge cases to handle.
@@ -27,8 +28,8 @@ The fixed header uses the endianess described at byte 5.
 - 1 byte fixed header version = 1 to start with
 - 1 byte endianness=L or B
 - 2 bytes of reserved (all 0s)
-- 4 bytes data_offset= exact byte position into this file where data starts.
-- 4 bytes crc32 of flexible header
+- 4 bytes data_offset= exact byte position into this file where data starts (8 byte aligned).
+- 4 bytes header_crc32= crc32 of `bytes[0..12]` + `bytes[16..data_offset]` (including `0x00` padding).
 
 
 ### flexible header
@@ -36,30 +37,31 @@ The fixed header uses the endianess described at byte 5.
 - keys cant include `=` since it is used to split the lines.
 - No null bytes or newlines allowed in the key names.
 - The # are just for comments in this specification document.
-- lets define some common ones that we can assume every file will have. Only crc_checkpoint and time_sync are required to be exactly as sepcified here. the other record types are just examples.
+- mandatory metadata keys and reserved records (`time_sync`, `crc_checkpoint`, and `summary` must be specified exactly as below; user record types >= 16 are examples, decoupled per sensor):
 	- device_id=
 	- device_description=
 	- fmt_ver=the semantic version here
 	- fw_ver=git hash or semantic ver string
+	- boot_id=monotonic boot counter
 	- rel_time_units=(us, ms, s, or ns)
-	- tz=
-	- `rec:1=time_sync;rel_ts:u64;unix_utc:i64;src:char[16]`      # `unix_utc` must match rel_ts units
-	- `rec:2=crc_checkpoint;marker:char[3];block_bytes:u32;crc32:u32`     # marker should be `CRC` . This can be used for detecting errors and trying to recover.
-	- `rec:3=summary;ts:u64;first_utc_ts:i64;close_reason:char[8];marker:char[4]`          # `marker` should be `FSSH`. `ts` is relative ts as of writing the summary. `first_utc_ts` is non 0 if 
+	- tz_offset_min=signed integer minutes from UTC (e.g. 0, 60, -300)
+	- `rec:1=time_sync;ts:u64;unix_utc:i64;src:char[16]`      # `unix_utc` must match `rel_time_units`
+	- `rec:2=crc_checkpoint;ts:u64;marker:char[3];block_bytes:u32;crc32:u32`     # `marker` is `CRC`. `block_bytes` & `crc32` cover the preceding `[P - block_bytes .. P)` bytes of whole records (e.g. per ~2 KB RAM flush) for error recovery and O(1) tail-seeking.
+	- `rec:3=summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]`          # `marker` is `FSSH`. `utc_ts` & `first_utc_ts` are 0 if UTC is unknown (`utc_offset = utc_ts - ts`). `crc32` covers this summary record from `rec_id` (`0x03`) up to `crc32`.
 	- `rec:16=bmi270_steps_per_min;ts:u64;count:u16`      # example
 	- `rec:17=sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16`  # example
-	- other record definitions
+	- followed by other record definitions
 	- padding to 8 byte alignment using 0x00 bytes.
 
 Record ids < 16 are reserved. User records are >= 16.
-Record id 0 should not be used. if there is any 0 padding at the end of the file, we don't want to interpret it as a record.
+Record id 0 (`0x00`) and erased-flash bytes (`0xFF 0xFF`) are not valid records and mark EOF / padding.
 
 
 ## data
 
 - binary stream of records. the format is record id followed by the payload.
-- It's recommended that the first record is a time_sync. It could just be: rel_ts = utc so there is no offset if we know the absolute time always.
-- There could be multiple summary records. It is always optional because an MCU could lose power at any moment but can help in parsing / summarising it.
-
+- If UTC is known at file start, it's recommended that the first record is a `time_sync` (it could just be `ts = unix_utc` if we always know absolute time). If UTC is unknown at boot, log using `ts` and append `time_sync` when acquired.
+- There could be multiple `summary` records. It is always optional because an MCU could lose power at any moment, but when present at EOF it enables O(1) file indexing and single pass UTC timestamp resolution for every record.
+- Syncing across MCU -> app gateway -> personal data system uses byte-exact `.hssf` segment mirroring via `(file_idx, byte_offset)` slices.
 
 
