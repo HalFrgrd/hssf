@@ -1,5 +1,4 @@
-
-# Goals
+# HSSF Goals
 - A simple, efficient, easy to implement, and flexible data stream / file format for various telemetry data. Hopefully only ~200 lines of C.
 - I want the microcontroller to easily be able to parse the stream if needed. (e.g. populating historical sensor data buffers)
 - we might not always have an absolute time. perhaps just time since boot.
@@ -15,17 +14,23 @@
 - all structs must be tightly packed with no padding.
 - CRC-32/ISO-HDLC (poly 0x04C11DB7, init 0xFFFFFFFF, refin=true, refout=true, xorout 0xFFFFFFFF; matches zlib.crc32).
 - This specification document can be improved for the initial implementation. the goal is that this is very easy to implement with few edge cases to handle.
+- For now lets just assume the everything is little endian. We can refuse to read a file if it is big endian.
 
 # format
 
 ### fixed header
+16 bytes total.
+The fixed header uses the endianess described at byte 5.
+
+
 - 4 bytes magic byte=`HSSF`
 - 1 byte fixed header version = 1 to start with
 - 1 byte endianness=L or B
 - 2 bytes of reserved (all 0s)
 - 4 bytes data_offset= exact byte position into this file where data starts.
 - 4 bytes crc32 of flexible header
-the fixed header uses the endianess described at byte 5.
+
+
 ### flexible header
 - ascii based, key value pairs. newline delimited 0x0A.
 - keys cant include `=` since it is used to split the lines.
@@ -38,19 +43,23 @@ the fixed header uses the endianess described at byte 5.
 	- fw_ver=git hash or semantic ver string
 	- rel_time_units=(us, ms, s, or ns)
 	- tz=
-	- `rec:1=crc_checkpoint;marker:char[3];block_bytes:u32;crc32:u32`            # marker should be `CRC` . This can be used for detecting errors and trying to recover.
-	- `rec:2=time_sync;rel_ts:u64;unix_utc:i64;src:char[16]`  # `unix_utc` must match rel_ts units
-	- `rec:16=bmi270_steps_per_min;ts:u64;count:u16`
-	- `rec:17=sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16`
+	- `rec:1=time_sync;rel_ts:u64;unix_utc:i64;src:char[16]`      # `unix_utc` must match rel_ts units
+	- `rec:2=crc_checkpoint;marker:char[3];block_bytes:u32;crc32:u32`     # marker should be `CRC` . This can be used for detecting errors and trying to recover.
+	- `rec:3=summary;ts:u64;first_utc_ts:i64;close_reason:char[8];marker:char[4]`          # `marker` should be `FSSH`. `ts` is relative ts as of writing the summary. `first_utc_ts` is non 0 if 
+	- `rec:16=bmi270_steps_per_min;ts:u64;count:u16`      # example
+	- `rec:17=sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16`  # example
 	- other record definitions
 	- padding to 8 byte alignment using 0x00 bytes.
-rec id of 0 is reserved. if there is any 0 padding at the end of the file, we don't want to interpret it as a record.
-record ids <16 are also reserved.
+
+Record ids < 16 are reserved. User records are >= 16.
+Record id 0 should not be used. if there is any 0 padding at the end of the file, we don't want to interpret it as a record.
+
 
 ## data
 
-binary stream of records. the format is record id followed by the payload.
-the first record must be a time_sync. it could just be: rel_ts = utc so there is no offset if we know the absolute time always.
+- binary stream of records. the format is record id followed by the payload.
+- It's recommended that the first record is a time_sync. It could just be: rel_ts = utc so there is no offset if we know the absolute time always.
+- There could be multiple summary records. It is always optional because an MCU could lose power at any moment but can help in parsing / summarising it.
 
 
 
