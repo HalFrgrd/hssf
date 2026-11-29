@@ -22,7 +22,6 @@
 16 bytes total.
 The fixed header uses the endianess described at byte 5.
 
-
 - 4 magic bytes =`HSSF`
 - 1 byte fixed header version = 1 to start with
 - 1 byte endianness=L or B
@@ -33,27 +32,29 @@ The fixed header uses the endianess described at byte 5.
 
 ### flexible header
 - ascii based, key value pairs. newline delimited `0x0A`.
-- keys and record names can only include `[a-zA-Z0-9_.-]`
+- keys, record names, field names can only include `[a-zA-Z0-9_]`.
+- we split on the first `=` of the line. Values can include `=`.
+- Max line length is 512 bytes.
 - The `#` below are just for comments in this specification document.
 - mandatory metadata keys and reserved records:
    - `time_sync`, `crc_checkpoint`, and `summary` must be specified exactly as below
    - user record types >= 16 are examples
 - Format:
-	- device_id=
-	- device_description=
-	- fmt_ver=the semantic version here
-	- fw_ver=git hash or semantic ver string
+	- device_id= some uuid to identify the device
 	- boot_id=monotonic boot counter
+	- file_seq= monotonic file number of this boot (starts at 0)
+	- fw_ver=git hash or semantic ver string
+	- device_description=
 	- rel_time_units=(us, ms, s, or ns)
-	- tz_offset_min=signed integer minutes from UTC (e.g. 0, 60, -300)
-	- `rec:1=time_sync;ts:u64;unix_utc:i64;src:char[16]` 
+	- tz_offset_mins=signed integer minutes from UTC (e.g. 0, 60, -300)
+	- `rec_1=time_sync;ts:u64;unix_utc:i64;src:char[16]` 
 		- Notes:`unix_utc` must match `rel_time_units`
 		- Records before the first `time_sync` use the first `time_sync` rel_ts to utc mapping.
 	 	- Records after `time_sync[k]` can use it as the offset or can linearly interpolate between `time_sync[k]` and `time_sync[k+1]` to account for clock drift.
-	- `rec:2=crc_checkpoint;ts:u64;marker:char[3];block_bytes:u32;crc32:u32`     # `marker` is `CRC`. `block_bytes` & `crc32` cover the preceding `[P - block_bytes .. P)` bytes of whole records (e.g. per ~2 KB RAM flush) for error recovery and O(1) tail-seeking.
-	- `rec:3=summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]`          # `marker` is `FSSH`. `utc_ts` & `first_utc_ts` are 0 if UTC is unknown (`utc_offset = utc_ts - ts`). `crc32` covers this summary record from `rec_id` (`0x03`) up to `crc32`.
-	- `rec:16=bmi270_steps_per_min;ts:u64;count:u16`      # example
-	- `rec:17=sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16`  # example
+	- `rec_2=crc_checkpoint;ts:u64;marker:char[3];block_bytes:u32;crc32:u32`     # `marker` is `CRC`. `block_bytes` & `crc32` cover the preceding `[P - block_bytes .. P)` bytes of whole records (e.g. per ~2 KB RAM flush) for error recovery and O(1) tail-seeking.
+	- `rec_3=summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]`          # `marker` is `FSSH`. `utc_ts` & `first_utc_ts` are 0 if UTC is unknown (`utc_offset = utc_ts - ts`). `crc32` covers this summary record from `rec_id` (`0x03`) up to `crc32`.
+	- `rec_16=bmi270_steps_per_min;ts:u64;count:u16`      # example
+	- `rec_17=sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16`  # example
 	- followed by other record definitions
 	- padding to 8 byte alignment using 0x00 bytes.
 
