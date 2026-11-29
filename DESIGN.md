@@ -32,10 +32,11 @@ The fixed header uses the endianess described at byte 5.
 
 ### flexible header
 - ascii based, key value pairs. newline delimited `0x0A`.
+- lines should not contain 0x00 or 0x0D (`\r`).
+- max line length is 256 bytes.
 - keys, record names, field names can only include `[a-zA-Z0-9_]`.
 - we split on the first `=` of the line. Values can include `=`.
-- Max line length is 512 bytes.
-- The `#` below are just for comments in this specification document.
+- the `#` below are just for comments in this specification document.
 - mandatory metadata keys and reserved records:
    - `time_sync`, `crc_checkpoint`, and `summary` must be specified exactly as below
    - user record types >= 16 are examples
@@ -65,8 +66,7 @@ Record id 0 (`0x00`) and erased-flash bytes (`0xFF 0xFF`) are not valid records 
 ## data
 
 - binary stream of records. the format is record id followed by the payload.
-- If UTC is known at file start, it's recommended that the first record is a `time_sync` (it could just be `ts = unix_utc` if we always know absolute time). If UTC is unknown at boot, log using `ts` and append `time_sync` when acquired.
+- If UTC is known at file start, it's recommended that the first record is a `time_sync` (it could just be `ts = unix_utc` if we always know absolute time). If UTC is unknown at boot, just use local relative timestamps and append `time_sync` when the time anchor is acquired.
 - There could be multiple `summary` records. It is always optional because an MCU could lose power at any moment, but when present at EOF it enables O(1) file indexing and single pass UTC timestamp resolution for every record.
 - Syncing across MCU -> app gateway -> personal data system uses byte-exact `.hssf` segment mirroring via `(file_idx, byte_offset)` slices.
-
 
