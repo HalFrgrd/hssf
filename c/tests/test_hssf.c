@@ -9,12 +9,12 @@
 #include <string.h>
 
 struct HSSF_PACKED rec_steps {
-	uint64_t ts;
+	int64_t  ts;
 	uint16_t count;
 };
 
 struct HSSF_PACKED rec_sht41 {
-	uint64_t ts;
+	int64_t  ts;
 	int16_t  temp_c_x100;
 	uint16_t rh_x100;
 };
@@ -55,8 +55,8 @@ static void test_roundtrip_late_timesync_and_summary(void)
 	uint8_t wbuf[1024];
 
 	const struct hssf_rec_def defs[] = {
-		{ 16, sizeof(struct rec_steps), "bmi270_steps_per_min;ts:u64;count:u16" },
-		{ 200, sizeof(struct rec_sht41), "sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16" },
+		{ 16, sizeof(struct rec_steps), "bmi270_steps_per_min;ts:i64;count:u16" },
+		{ 200, sizeof(struct rec_sht41), "sht41;ts:i64;temp_celsius_by100:i16;rel_hum_by100:u16" },
 	};
 
 	struct hssf_writer_cfg cfg = {
@@ -134,7 +134,7 @@ static void test_power_loss_erased_flash_and_tail_seek(void)
 	uint8_t wbuf[512];
 
 	const struct hssf_rec_def defs[] = {
-		{ 17, sizeof(struct rec_sht41), "sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16" },
+		{ 17, sizeof(struct rec_sht41), "sht41;ts:i64;temp_celsius_by100:i16;rel_hum_by100:u16" },
 	};
 	struct hssf_writer_cfg cfg = {
 		.device_id = "WATCH01",
@@ -168,13 +168,13 @@ static void test_power_loss_erased_flash_and_tail_seek(void)
 	assert(r.pos > r.data_offset && r.pos < r.file_size);
 
 	struct hssf_record rec;
-	uint64_t last_ts = 0;
+	int64_t last_ts = 0;
 	while (hssf_reader_next(&r, &rec, rbuf, sizeof(rbuf)) == HSSF_OK) {
 		if (rec.id == 17) {
 			last_ts = rec.ts;
 		}
 	}
-	assert(last_ts == 299U);
+	assert(last_ts == 299);
 
 	/* 1. Single 0xFF erased-flash byte at end of sector -> clean EOF, NOT truncated! */
 	mf.buf[mf.len++] = 0xFFU;
@@ -211,7 +211,7 @@ static void test_unbounded_15kb_header_with_256b_buffer(void)
 	for (size_t i = 0; i < 239; i++) {
 		uint8_t id = (uint8_t)(16U + i);
 		snprintf(schemas[i], sizeof(schemas[i]),
-			 "sensor_type_%03zu;ts:u64;val_a:i16;val_b:u16", i);
+			 "sensor_type_%03zu;ts:i64;val_a:i16;val_b:u16", i);
 		defs[i].id = id;
 		defs[i].payload_len = sizeof(struct rec_sht41);
 		defs[i].schema = schemas[i];
@@ -237,9 +237,9 @@ static void test_unbounded_15kb_header_with_256b_buffer(void)
 	assert(hssf_writer_open(&w, &cfg) == HSSF_OK);
 	assert(w.data_offset > 12000U && (w.data_offset % 8U) == 0U);
 
-	struct rec_sht41 sample = { .ts = 999999ULL, .temp_c_x100 = 2345, .rh_x100 = 5500 };
+	struct rec_sht41 sample = { .ts = 999999LL, .temp_c_x100 = 2345, .rh_x100 = 5500 };
 	assert(hssf_writer_append(&w, 254, &sample, sizeof(sample)) == HSSF_OK);
-	assert(hssf_writer_close(&w, 1000000ULL, 1795800000000000LL, "ARCHIVE") == HSSF_OK);
+	assert(hssf_writer_close(&w, 1000000LL, 1795800000000000LL, "ARCHIVE") == HSSF_OK);
 
 	/* Read back that >12 KB header using only a 128-byte scratch buffer! */
 	uint8_t tiny_rbuf[128];
@@ -249,7 +249,7 @@ static void test_unbounded_15kb_header_with_256b_buffer(void)
 
 	struct hssf_record rec;
 	assert(hssf_reader_next(&r, &rec, tiny_rbuf, sizeof(tiny_rbuf)) == HSSF_OK);
-	assert(rec.id == 254 && rec.ts == 999999ULL && rec.has_utc);
+	assert(rec.id == 254 && rec.ts == 999999LL && rec.has_utc);
 	printf("[PASS] test_unbounded_15kb_header_with_256b_buffer (header=%u B, rbuf=128 B)\n",
 	       r.data_offset);
 }

@@ -12,7 +12,7 @@
 #include <string.h>
 
 struct HSSF_MIN_PACKED rec_sht41 {
-	uint64_t ts;
+	int64_t  ts;
 	int16_t  temp_c_x100;
 	uint16_t rh_x100;
 };
@@ -58,7 +58,7 @@ int main(void)
 		.device_description = "ATtiny / STM32L0 Env Node",
 		.rel_time_units = "ms",
 		.tz_offset_mins = 0,
-		.user_schemas = "rec_17=12;sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16\n",
+		.user_schemas = "rec_17=12;sht41;ts:i64;temp_celsius_by100:i16;rel_hum_by100:u16\n",
 		.buf = wbuf,
 		.buf_cap = sizeof(wbuf),
 		.write_fn = mem_write,

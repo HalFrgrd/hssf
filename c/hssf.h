@@ -64,20 +64,20 @@ enum hssf_err {
 #endif
 
 struct HSSF_PACKED hssf_time_sync {
-	uint64_t ts;
+	int64_t  ts;
 	int64_t  unix_utc;
 	char     src[16];
 };
 
 struct HSSF_PACKED hssf_crc_checkpoint {
-	uint64_t ts;
+	int64_t  ts;
 	char     marker[3]; /* "CRC" */
 	uint32_t block_bytes;
 	uint32_t crc32;
 };
 
 struct HSSF_PACKED hssf_summary {
-	uint64_t ts;
+	int64_t  ts;
 	int64_t  utc_ts;
 	int64_t  first_utc_ts;
 	uint32_t record_count;
@@ -92,7 +92,7 @@ typedef int (*hssf_read_fn)(void *ctx, uint32_t offset, void *out, size_t len, s
 struct hssf_rec_def {
 	uint8_t     id;          /* 16..254 */
 	uint16_t    payload_len; /* sizeof(packed C struct) */
-	const char *schema;      /* e.g. "sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16" */
+	const char *schema;      /* e.g. "sht41;ts:i64;temp_celsius_by100:i16;rel_hum_by100:u16" */
 };
 
 struct hssf_writer_cfg {
@@ -119,8 +119,8 @@ struct hssf_writer {
 	void         *ctx;
 	uint32_t      data_offset;
 	uint32_t      record_count;
-	uint64_t      first_ts;
-	uint64_t      last_ts;
+	int64_t       first_ts;
+	int64_t       last_ts;
 	bool          has_first_ts;
 };
 
@@ -132,14 +132,14 @@ struct hssf_reader {
 	uint32_t     pos;
 	uint16_t     payload_len[256]; /* O(1) lookup by u8 record ID; 0 = undefined */
 	bool         has_utc;
-	int64_t      utc_offset;       /* unix_utc - (int64_t)ts */
+	int64_t      utc_offset;       /* unix_utc - ts */
 	bool         truncated;
 };
 
 struct hssf_record {
 	uint8_t     id;
 	uint16_t    len;
-	uint64_t    ts;
+	int64_t     ts;
 	bool        has_utc;
 	int64_t     utc_ts;
 	uint32_t    offset;
@@ -149,9 +149,9 @@ struct hssf_record {
 /* Writer API */
 HSSF_DEF int hssf_writer_open(struct hssf_writer *w, const struct hssf_writer_cfg *cfg);
 HSSF_DEF int hssf_writer_append(struct hssf_writer *w, uint8_t id, const void *payload, uint16_t len);
-HSSF_DEF int hssf_writer_time_sync(struct hssf_writer *w, uint64_t ts, int64_t unix_utc, const char *src);
-HSSF_DEF int hssf_writer_flush(struct hssf_writer *w, uint64_t ts);
-HSSF_DEF int hssf_writer_close(struct hssf_writer *w, uint64_t ts, int64_t utc_ts, const char *reason);
+HSSF_DEF int hssf_writer_time_sync(struct hssf_writer *w, int64_t ts, int64_t unix_utc, const char *src);
+HSSF_DEF int hssf_writer_flush(struct hssf_writer *w, int64_t ts);
+HSSF_DEF int hssf_writer_close(struct hssf_writer *w, int64_t ts, int64_t utc_ts, const char *reason);
 
 /* Reader API */
 HSSF_DEF int hssf_reader_open(struct hssf_reader *r, hssf_read_fn read_fn, void *ctx,
@@ -212,9 +212,12 @@ static inline uint32_t hssf__get_u32_le(const uint8_t *s)
 	       ((uint32_t)s[2] << 16) | ((uint32_t)s[3] << 24);
 }
 
-static inline uint64_t hssf__get_u64_le(const uint8_t *s)
+static inline int64_t hssf__get_i64_le(const uint8_t *s)
 {
-	return (uint64_t)hssf__get_u32_le(s) | ((uint64_t)hssf__get_u32_le(s + 4) << 32);
+	uint64_t u = (uint64_t)hssf__get_u32_le(s) | ((uint64_t)hssf__get_u32_le(s + 4) << 32);
+	int64_t v;
+	memcpy(&v, &u, sizeof(v));
+	return v;
 }
 
 static void hssf__copy_padded(char *dst, size_t cap, const char *src)
@@ -283,9 +286,9 @@ static int hssf__emit_flex_header(struct hssf__hdr_sink *s, const struct hssf_wr
 	    (rc = hssf__sink_line(s, "device_description=%s\n", cfg->device_description)) != 0 ||
 	    (rc = hssf__sink_line(s, "rel_time_units=%s\n", cfg->rel_time_units)) != 0 ||
 	    (rc = hssf__sink_line(s, "tz_offset_mins=%d\n", (int)cfg->tz_offset_mins)) != 0 ||
-	    (rc = hssf__sink_line(s, "rec_1=32;time_sync;ts:u64;unix_utc:i64;src:char[16]\n")) != 0 ||
-	    (rc = hssf__sink_line(s, "rec_2=19;crc_checkpoint;ts:u64;marker:char[3];block_bytes:u32;crc32:u32\n")) != 0 ||
-	    (rc = hssf__sink_line(s, "rec_3=44;summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]\n")) != 0) {
+	    (rc = hssf__sink_line(s, "rec_1=32;time_sync;ts:i64;unix_utc:i64;src:char[16]\n")) != 0 ||
+	    (rc = hssf__sink_line(s, "rec_2=19;crc_checkpoint;ts:i64;marker:char[3];block_bytes:u32;crc32:u32\n")) != 0 ||
+	    (rc = hssf__sink_line(s, "rec_3=44;summary;ts:i64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]\n")) != 0) {
 		return rc;
 	}
 
@@ -349,7 +352,7 @@ HSSF_DEF int hssf_writer_open(struct hssf_writer *w, const struct hssf_writer_cf
 	return HSSF_OK;
 }
 
-HSSF_DEF int hssf_writer_flush(struct hssf_writer *w, uint64_t ts)
+HSSF_DEF int hssf_writer_flush(struct hssf_writer *w, int64_t ts)
 {
 	if (!w) {
 		return HSSF_ERR_ARG;
@@ -357,7 +360,7 @@ HSSF_DEF int hssf_writer_flush(struct hssf_writer *w, uint64_t ts)
 	if (w->buf_used == 0U) {
 		return HSSF_OK;
 	}
-	if (ts < w->last_ts) {
+	if (w->has_first_ts && ts < w->last_ts) {
 		ts = w->last_ts;
 	}
 
@@ -389,7 +392,7 @@ HSSF_DEF int hssf_writer_append(struct hssf_writer *w, uint8_t id, const void *p
 		return HSSF_ERR_BUF_SMALL;
 	}
 
-	uint64_t ts = hssf__get_u64_le((const uint8_t *)payload);
+	int64_t ts = hssf__get_i64_le((const uint8_t *)payload);
 	if (w->buf_used + wire_len + HSSF_CP_WIRE_SIZE > w->buf_cap) {
 		int rc = hssf_writer_flush(w, ts);
 		if (rc != HSSF_OK) {
@@ -410,7 +413,7 @@ HSSF_DEF int hssf_writer_append(struct hssf_writer *w, uint8_t id, const void *p
 	return HSSF_OK;
 }
 
-HSSF_DEF int hssf_writer_time_sync(struct hssf_writer *w, uint64_t ts, int64_t unix_utc, const char *src)
+HSSF_DEF int hssf_writer_time_sync(struct hssf_writer *w, int64_t ts, int64_t unix_utc, const char *src)
 {
 	struct hssf_time_sync p;
 	p.ts = ts;
@@ -419,12 +422,12 @@ HSSF_DEF int hssf_writer_time_sync(struct hssf_writer *w, uint64_t ts, int64_t u
 	return hssf_writer_append(w, HSSF_REC_TIME_SYNC, &p, sizeof(p));
 }
 
-HSSF_DEF int hssf_writer_close(struct hssf_writer *w, uint64_t ts, int64_t utc_ts, const char *reason)
+HSSF_DEF int hssf_writer_close(struct hssf_writer *w, int64_t ts, int64_t utc_ts, const char *reason)
 {
 	if (!w) {
 		return HSSF_ERR_ARG;
 	}
-	if (ts < w->last_ts) {
+	if (w->has_first_ts && ts < w->last_ts) {
 		ts = w->last_ts;
 	}
 	int rc = hssf_writer_flush(w, ts);
@@ -437,7 +440,7 @@ HSSF_DEF int hssf_writer_close(struct hssf_writer *w, uint64_t ts, int64_t utc_t
 		.ts = ts,
 		.utc_ts = utc_ts,
 		.first_utc_ts = (utc_ts != 0 && w->has_first_ts)
-					? (utc_ts - (int64_t)ts + (int64_t)w->first_ts)
+					? (utc_ts - ts + w->first_ts)
 					: utc_ts,
 		.record_count = w->record_count,
 		.crc32 = 0U,
@@ -569,7 +572,7 @@ HSSF_DEF int hssf_reader_open(struct hssf_reader *r, hssf_read_fn read_fn, void 
 			if (hssf__crc32_update(0U, swire, 1U + offsetof(struct hssf_summary, crc32)) == s.crc32 &&
 			    s.utc_ts != 0) {
 				r->has_utc = true;
-				r->utc_offset = s.utc_ts - (int64_t)s.ts;
+				r->utc_offset = s.utc_ts - s.ts;
 			}
 		}
 	}
@@ -610,13 +613,13 @@ HSSF_DEF int hssf_reader_next(struct hssf_reader *r, struct hssf_record *out, ui
 	}
 	r->pos += 1U + (uint32_t)plen;
 
-	uint64_t ts = hssf__get_u64_le(buf);
+	int64_t ts = hssf__get_i64_le(buf);
 	if (id == HSSF_REC_TIME_SYNC) {
 		struct hssf_time_sync sync;
 		memcpy(&sync, buf, sizeof(sync));
 		if (sync.unix_utc != 0) {
 			r->has_utc = true;
-			r->utc_offset = sync.unix_utc - (int64_t)sync.ts;
+			r->utc_offset = sync.unix_utc - sync.ts;
 		}
 	}
 
@@ -624,7 +627,7 @@ HSSF_DEF int hssf_reader_next(struct hssf_reader *r, struct hssf_record *out, ui
 	out->len = plen;
 	out->ts = ts;
 	out->has_utc = r->has_utc;
-	out->utc_ts = r->has_utc ? ((int64_t)ts + r->utc_offset) : 0;
+	out->utc_ts = r->has_utc ? (ts + r->utc_offset) : 0;
 	out->offset = off;
 	out->payload = buf;
 	return HSSF_OK;

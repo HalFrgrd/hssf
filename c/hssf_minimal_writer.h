@@ -50,8 +50,8 @@ struct hssf_min_cfg {
 	const char       *rel_time_units; /* "us", "ms", "s", or "ns" */
 	int16_t           tz_offset_mins;
 	/* Newline-terminated rec_16..rec_254 lines in ROM, e.g.:
-	 *   "rec_16=10;bmi270_steps_per_min;ts:u64;count:u16\n"
-	 *   "rec_17=12;sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16\n" */
+	 *   "rec_16=10;bmi270_steps_per_min;ts:i64;count:u16\n"
+	 *   "rec_17=12;sht41;ts:i64;temp_celsius_by100:i16;rel_hum_by100:u16\n" */
 	const char       *user_schemas;
 	uint8_t          *buf;     /* Caller RAM coalescing buffer (>= 512 B recommended) */
 	size_t            buf_cap;
@@ -66,16 +66,16 @@ struct hssf_min_writer {
 	hssf_min_write_fn write_fn;
 	void             *ctx;
 	uint32_t          record_count;
-	uint64_t          first_ts;
-	uint64_t          last_ts;
+	int64_t           first_ts;
+	int64_t           last_ts;
 	bool              has_first_ts;
 };
 
 HSSF_MIN_DEF int hssf_min_open(struct hssf_min_writer *w, const struct hssf_min_cfg *cfg);
 HSSF_MIN_DEF int hssf_min_append(struct hssf_min_writer *w, uint8_t id, const void *payload, uint16_t len);
-HSSF_MIN_DEF int hssf_min_time_sync(struct hssf_min_writer *w, uint64_t ts, int64_t unix_utc, const char *src);
-HSSF_MIN_DEF int hssf_min_flush(struct hssf_min_writer *w, uint64_t ts);
-HSSF_MIN_DEF int hssf_min_close(struct hssf_min_writer *w, uint64_t ts, int64_t utc_ts, const char *reason);
+HSSF_MIN_DEF int hssf_min_time_sync(struct hssf_min_writer *w, int64_t ts, int64_t unix_utc, const char *src);
+HSSF_MIN_DEF int hssf_min_flush(struct hssf_min_writer *w, int64_t ts);
+HSSF_MIN_DEF int hssf_min_close(struct hssf_min_writer *w, int64_t ts, int64_t utc_ts, const char *reason);
 
 #ifdef __cplusplus
 }
@@ -94,20 +94,20 @@ HSSF_MIN_DEF int hssf_min_close(struct hssf_min_writer *w, uint64_t ts, int64_t 
 #include <string.h>
 
 struct HSSF_MIN_PACKED hssf_min__time_sync {
-	uint64_t ts;
+	int64_t  ts;
 	int64_t  unix_utc;
 	char     src[16];
 };
 
 struct HSSF_MIN_PACKED hssf_min__crc_cp {
-	uint64_t ts;
+	int64_t  ts;
 	char     marker[3];
 	uint32_t block_bytes;
 	uint32_t crc32;
 };
 
 struct HSSF_MIN_PACKED hssf_min__summary {
-	uint64_t ts;
+	int64_t  ts;
 	int64_t  utc_ts;
 	int64_t  first_utc_ts;
 	uint32_t record_count;
@@ -157,9 +157,9 @@ HSSF_MIN_DEF int hssf_min_open(struct hssf_min_writer *w, const struct hssf_min_
 		(char *)(w->buf + 16U), w->buf_cap - 16U,
 		"device_id=%s\nboot_id=%u\nfile_seq=%u\nfw_ver=%s\n"
 		"device_description=%s\nrel_time_units=%s\ntz_offset_mins=%d\n"
-		"rec_1=32;time_sync;ts:u64;unix_utc:i64;src:char[16]\n"
-		"rec_2=19;crc_checkpoint;ts:u64;marker:char[3];block_bytes:u32;crc32:u32\n"
-		"rec_3=44;summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]\n",
+		"rec_1=32;time_sync;ts:i64;unix_utc:i64;src:char[16]\n"
+		"rec_2=19;crc_checkpoint;ts:i64;marker:char[3];block_bytes:u32;crc32:u32\n"
+		"rec_3=44;summary;ts:i64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]\n",
 		cfg->device_id, (unsigned)cfg->boot_id, (unsigned)cfg->file_seq,
 		cfg->fw_ver, cfg->device_description, cfg->rel_time_units,
 		(int)cfg->tz_offset_mins);
@@ -192,12 +192,12 @@ HSSF_MIN_DEF int hssf_min_open(struct hssf_min_writer *w, const struct hssf_min_
 	return 0;
 }
 
-HSSF_MIN_DEF int hssf_min_flush(struct hssf_min_writer *w, uint64_t ts)
+HSSF_MIN_DEF int hssf_min_flush(struct hssf_min_writer *w, int64_t ts)
 {
 	if (!w || w->buf_used == 0U) {
 		return 0;
 	}
-	if (ts < w->last_ts) {
+	if (w->has_first_ts && ts < w->last_ts) {
 		ts = w->last_ts;
 	}
 	struct hssf_min__crc_cp cp = {
@@ -224,7 +224,7 @@ HSSF_MIN_DEF int hssf_min_append(struct hssf_min_writer *w, uint8_t id, const vo
 	if (!w || !payload || len < 8U || id == 0U || id == 0xFFU || wire + HSSF_MIN__CP_WIRE > w->buf_cap) {
 		return -1;
 	}
-	uint64_t ts;
+	int64_t ts;
 	memcpy(&ts, payload, sizeof(ts));
 
 	if (w->buf_used + wire + HSSF_MIN__CP_WIRE > w->buf_cap) {
@@ -246,19 +246,19 @@ HSSF_MIN_DEF int hssf_min_append(struct hssf_min_writer *w, uint8_t id, const vo
 	return 0;
 }
 
-HSSF_MIN_DEF int hssf_min_time_sync(struct hssf_min_writer *w, uint64_t ts, int64_t unix_utc, const char *src)
+HSSF_MIN_DEF int hssf_min_time_sync(struct hssf_min_writer *w, int64_t ts, int64_t unix_utc, const char *src)
 {
 	struct hssf_min__time_sync p = { .ts = ts, .unix_utc = unix_utc };
 	hssf_min__pad_str(p.src, sizeof(p.src), src);
 	return hssf_min_append(w, HSSF_MIN_REC_TIME_SYNC, &p, sizeof(p));
 }
 
-HSSF_MIN_DEF int hssf_min_close(struct hssf_min_writer *w, uint64_t ts, int64_t utc_ts, const char *reason)
+HSSF_MIN_DEF int hssf_min_close(struct hssf_min_writer *w, int64_t ts, int64_t utc_ts, const char *reason)
 {
 	if (!w) {
 		return -1;
 	}
-	if (ts < w->last_ts) {
+	if (w->has_first_ts && ts < w->last_ts) {
 		ts = w->last_ts;
 	}
 	int rc = hssf_min_flush(w, ts);
@@ -271,7 +271,7 @@ HSSF_MIN_DEF int hssf_min_close(struct hssf_min_writer *w, uint64_t ts, int64_t 
 		.ts = ts,
 		.utc_ts = utc_ts,
 		.first_utc_ts = (utc_ts != 0 && w->has_first_ts)
-					? (utc_ts - (int64_t)ts + (int64_t)w->first_ts)
+					? (utc_ts - ts + w->first_ts)
 					: utc_ts,
 		.record_count = w->record_count,
 		.marker = { 'F', 'S', 'S', 'H' },
