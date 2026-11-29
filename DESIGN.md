@@ -74,6 +74,5 @@ Record id 0 (`0x00`) and erased-flash byte 255 (`0xFF`) are not valid records an
 - binary stream of records. the format is record id followed by the payload.
 - If UTC is known at file start, it's recommended that the first record is a `time_sync` (it could just be `ts = unix_utc` if we always know absolute time). If UTC is unknown at boot, just use local relative timestamps and append `time_sync` when the time anchor is acquired.
 - There could be multiple `summary` records. It is always optional because an MCU could lose power at any moment, but when present at EOF it enables O(1) file indexing and single pass UTC timestamp resolution for every record.
-- Syncing across MCU -> app gateway -> personal data system uses byte-exact `.hssf` segment mirroring via `(file_idx, byte_offset)` slices.
 - power loss means means the EOF could happen mid record when reading back.
 
