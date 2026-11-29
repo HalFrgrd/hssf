@@ -53,7 +53,11 @@ The fixed header uses the endianess described at byte 5.
 		- Records before the first `time_sync` use the first `time_sync` rel_ts to utc mapping.
 	 	- Records after `time_sync[k]` can use it as the offset or can linearly interpolate between `time_sync[k]` and `time_sync[k+1]` to account for clock drift.
 	- `rec_2=crc_checkpoint;ts:u64;marker:char[3];block_bytes:u32;crc32:u32`     # `marker` is `CRC`. `block_bytes` & `crc32` cover the preceding `[P - block_bytes .. P)` bytes of whole records (e.g. per ~2 KB RAM flush) for error recovery and O(1) tail-seeking.
-	- `rec_3=summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]`          # `marker` is `FSSH`. `utc_ts` & `first_utc_ts` are 0 if UTC is unknown (`utc_offset = utc_ts - ts`). `crc32` covers this summary record from `rec_id` (`0x03`) up to `crc32`.
+	- `rec_3=summary;ts:u64;utc_ts:i64;first_utc_ts:i64;record_count:u32;close_reason:char[8];crc32:u32;marker:char[4]`      
+	   - Notes: # `marker` is `FSSH`
+	   - `utc_ts` and `first_utc_ts` are 0 if UTC is unknown (`utc_offset = utc_ts - ts`)
+	   - `crc32` covers this summary record from `rec_id` (`0x03`) up to `crc32`.
+	   - `record_count` counts all preceding records.
 	- `rec_16=bmi270_steps_per_min;ts:u64;count:u16`      # example
 	- `rec_17=sht41;ts:u64;temp_celsius_by100:i16;rel_hum_by100:u16`  # example
 	- followed by other record definitions
@@ -69,4 +73,5 @@ Record id 0 (`0x00`) and erased-flash bytes (`0xFF 0xFF`) are not valid records 
 - If UTC is known at file start, it's recommended that the first record is a `time_sync` (it could just be `ts = unix_utc` if we always know absolute time). If UTC is unknown at boot, just use local relative timestamps and append `time_sync` when the time anchor is acquired.
 - There could be multiple `summary` records. It is always optional because an MCU could lose power at any moment, but when present at EOF it enables O(1) file indexing and single pass UTC timestamp resolution for every record.
 - Syncing across MCU -> app gateway -> personal data system uses byte-exact `.hssf` segment mirroring via `(file_idx, byte_offset)` slices.
+- power loss means means the EOF could happen mid record when reading back.
 
