@@ -5,6 +5,7 @@ import '../lib/hssf.dart';
 void main(List<String> args) {
   _testRoundTripAndLateTimeSync();
   _testPowerLossTruncationAndErasedFlash();
+  _testMultipleSummaries();
   if (args.isNotEmpty) {
     // Optional cross-language C <-> Dart file verification path
     final cBytes = File(args[0]).readAsBytesSync();
@@ -173,4 +174,51 @@ void _testPowerLossTruncationAndErasedFlash() {
   assert(p2.truncated && p2.allCrcsValid);
   assert(p2.records.where((r) => r.id == 16).length == 1);
   stdout.writeln('[PASS] _testPowerLossTruncationAndErasedFlash');
+}
+
+void _testMultipleSummaries() {
+  final w = HssfWriter(
+    deviceId: 'MULTI_SUM',
+    bootId: 12,
+    fileSeq: 0,
+    fwVer: '1.0',
+    deviceDescription: 'Watch',
+    relTimeUnits: 'ms',
+    tzOffsetMins: 0,
+    userSchemas: const [
+      HssfUserSchemaDef(
+        id: 16,
+        payloadLength: 12,
+        bodySpec: 'sht41;ts:i64;temp_c_x100:i16;rh_pct_x100:u16',
+      ),
+    ],
+  );
+  const baseUtc = 1795850000000;
+  final p1 = Uint8List(12);
+  ByteData.sublistView(p1)
+    ..setInt64(0, 1000, Endian.little)
+    ..setInt16(8, 2200, Endian.little)
+    ..setUint16(10, 5000, Endian.little);
+  w.appendPayload(16, p1);
+  w.appendSummary(ts: 1500, utcTs: baseUtc + 1500, reason: 'CHKPT');
+
+  // Continuing to append after a CHKPT summary leaves endsWithSummary == false
+  final p2 = Uint8List(12);
+  ByteData.sublistView(p2)
+    ..setInt64(0, 2000, Endian.little)
+    ..setInt16(8, 2250, Endian.little)
+    ..setUint16(10, 5050, Endian.little);
+  w.appendPayload(16, p2);
+  final mid = HssfReader.parse(w.toFlushedBytes(2000));
+  assert(mid.allCrcsValid && !mid.endsWithSummary && !mid.isCleanlyClosed);
+  assert(mid.summary != null && mid.summary!.closeReason == 'CHKPT');
+
+  // Final close appends a second summary at EOF
+  final closed = HssfReader.parse(
+    w.close(ts: 3000, utcTs: baseUtc + 3000, reason: 'REBOOT'),
+  );
+  assert(closed.allCrcsValid && closed.endsWithSummary && closed.isCleanlyClosed);
+  assert(closed.summary != null && closed.summary!.closeReason == 'REBOOT');
+  assert(closed.records.where((r) => r.id == HssfRecordIds.summary).length == 2);
+  stdout.writeln('[PASS] _testMultipleSummaries');
 }

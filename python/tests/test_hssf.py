@@ -178,6 +178,37 @@ class TestHssfV1(unittest.TestCase):
             self.assertEqual([f.header.boot_id for f in zip_loaded], [1, 2])
             self.assertTrue(all(f.all_crcs_valid for f in zip_loaded))
 
+    def test_multiple_summaries_in_single_segment(self) -> None:
+        w = HssfWriter(
+            device_id="DEV",
+            boot_id=10,
+            file_seq=0,
+            fw_ver="1.0",
+            device_description="Test",
+            rel_time_units="ms",
+            tz_offset_mins=0,
+            user_schemas=WATCH_SCHEMAS,
+        )
+        w.append_record(16, ts=1000, temp_c_x100=2500, rh_pct_x100=5000)
+        w.append_summary(ts=1500, utc_ts=1795900001500, reason="CHKPT")
+
+        # After a checkpoint summary, appending more records makes ends_with_summary False
+        w.append_record(16, ts=2000, temp_c_x100=2520, rh_pct_x100=5010)
+        mid = HssfReader.parse(w.to_flushed_bytes(2000))
+        self.assertTrue(mid.all_crcs_valid)
+        self.assertFalse(mid.ends_with_summary)
+        self.assertIsNotNone(mid.summary)
+        self.assertEqual(mid.summary.close_reason, "CHKPT")
+
+        # Appending a final summary seals the file cleanly with the latest summary
+        final_bytes = w.close(ts=3000, utc_ts=1795900003000, reason="REBOOT")
+        final = HssfReader.parse(final_bytes)
+        self.assertTrue(final.all_crcs_valid)
+        self.assertTrue(final.ends_with_summary)
+        self.assertIsNotNone(final.summary)
+        self.assertEqual(final.summary.close_reason, "REBOOT")
+        self.assertEqual(len(final.records_by_id(HssfRecordIds.SUMMARY)), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

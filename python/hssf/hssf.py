@@ -304,6 +304,7 @@ class HssfParsedFile:
     header: HssfHeader
     records: list[HssfRecord]
     summary: HssfSummaryInfo | None
+    ends_with_summary: bool
     verified_checkpoints: int
     failed_checkpoints: int
     truncated: bool
@@ -315,7 +316,7 @@ class HssfParsedFile:
 
     @property
     def is_cleanly_closed(self) -> bool:
-        return self.summary is not None
+        return self.ends_with_summary
 
     def records_by_name(self, name: str) -> list[HssfRecord]:
         return [r for r in self.records if r.schema.name == name]
@@ -551,7 +552,7 @@ class HssfReader:
                 calc_crc = crc32_update(0, view[pos : pos + 1 + 36])
                 if marker != b"FSSH" or calc_crc != exp_crc:
                     failed_checkpoints += 1
-                elif last_valid_summary is None:
+                else:
                     nul = reason_raw.find(0)
                     reason = (reason_raw[:nul] if nul >= 0 else reason_raw).decode(
                         "utf-8", errors="replace"
@@ -618,6 +619,7 @@ class HssfReader:
             header=header,
             records=records,
             summary=last_valid_summary,
+            ends_with_summary=(tail_summary is not None and not truncated),
             verified_checkpoints=verified_checkpoints,
             failed_checkpoints=failed_checkpoints,
             truncated=truncated,
@@ -773,9 +775,10 @@ class HssfWriter:
         self.flush(ts)
         return bytes(self._out)
 
-    def close(self, *, ts: int, utc_ts: int, reason: str) -> bytes:
+    def append_summary(self, *, ts: int, utc_ts: int, reason: str) -> None:
+        """Appends a `rec_3=summary` (`FSSH`) record while keeping the writer open."""
         if self._closed:
-            return bytes(self._out)
+            raise RuntimeError("HssfWriter is already closed")
         eff_ts = self._last_ts if (self._has_first_ts and ts < self._last_ts) else ts
         self.flush(eff_ts)
 
@@ -795,6 +798,11 @@ class HssfWriter:
         self._out.extend(struct.pack("<I4s", sum_crc, b"FSSH"))
         self._record_count += 1
         self._last_ts = eff_ts
+
+    def close(self, *, ts: int, utc_ts: int, reason: str) -> bytes:
+        if self._closed:
+            return bytes(self._out)
+        self.append_summary(ts=ts, utc_ts=utc_ts, reason=reason)
         self._closed = True
         return bytes(self._out)
 

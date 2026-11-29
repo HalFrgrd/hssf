@@ -336,6 +336,7 @@ class HssfParsedFile {
   final HssfHeader header;
   final List<HssfRecord> records;
   final HssfSummaryInfo? summary;
+  final bool endsWithSummary;
   final int verifiedCheckpoints;
   final int failedCheckpoints;
   final bool truncated;
@@ -344,13 +345,14 @@ class HssfParsedFile {
     required this.header,
     required this.records,
     required this.summary,
+    required this.endsWithSummary,
     required this.verifiedCheckpoints,
     required this.failedCheckpoints,
     required this.truncated,
   });
 
   bool get allCrcsValid => failedCheckpoints == 0;
-  bool get isCleanlyClosed => summary != null;
+  bool get isCleanlyClosed => endsWithSummary;
 }
 
 abstract final class HssfReader {
@@ -656,7 +658,7 @@ abstract final class HssfReader {
         final calcCrc = HssfCrc32.update(0, bytes, pos, pos + 1 + 36);
         if (!isFssh || calcCrc != expCrc) {
           failedCheckpoints++;
-        } else if (lastValidSummary == null) {
+        } else {
           int rStop = 28;
           while (rStop < 36 && payload[rStop] != 0) {
             rStop++;
@@ -693,6 +695,7 @@ abstract final class HssfReader {
       header: header,
       records: records,
       summary: lastValidSummary,
+      endsWithSummary: tailSummary != null && !truncated,
       verifiedCheckpoints: verifiedCheckpoints,
       failedCheckpoints: failedCheckpoints,
       truncated: truncated,
@@ -866,13 +869,15 @@ class HssfWriter {
     _lastTs = effTs;
   }
 
-  Uint8List close({
+  /// Appends a `rec_3=summary` (`FSSH`) checkpoint record without closing the
+  /// writer, allowing subsequent records and later summaries to be appended.
+  void appendSummary({
     required int ts,
     required int utcTs,
     required String reason,
   }) {
     if (_closed) {
-      return _out.toBytes();
+      throw StateError('HssfWriter is already closed');
     }
     final effTs = (_hasFirstTs && ts < _lastTs) ? _lastTs : ts;
     flush(effTs);
@@ -898,6 +903,17 @@ class HssfWriter {
     _out.add(wire);
     _recordCount++;
     _lastTs = effTs;
+  }
+
+  Uint8List close({
+    required int ts,
+    required int utcTs,
+    required String reason,
+  }) {
+    if (_closed) {
+      return _out.toBytes();
+    }
+    appendSummary(ts: ts, utcTs: utcTs, reason: reason);
     _closed = true;
     return _out.toBytes();
   }

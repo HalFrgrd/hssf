@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/
+
+# Dart
+.dart_tool/
+.packages
+pubspec.lock
+
+# C / build artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+c/tests/test_hssf
+c/tests/test_minimal_writer
+
+# Editor / OS
+.DS_Store
+*.swp
