@@ -1,5 +1,5 @@
 name: hssf
-description: Pure Dart reader and writer for HSSF v1 (Hasio Simple Sensor Format).
+description: Pure Dart reader and writer for HSSF v1 (Hal's Self-describing Sensor Format).
 publish_to: 'none'
 version: 1.0.0
 
