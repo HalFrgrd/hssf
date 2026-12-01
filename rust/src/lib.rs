@@ -420,7 +420,7 @@ impl HssfRecordSchema {
     }
 
     pub fn parse(record_id: u8, spec_value: &str) -> Result<Self, HssfError> {
-        if record_id < 1 || record_id > record_ids::USER_MAX {
+        if !(1..=record_ids::USER_MAX).contains(&record_id) {
             return Err(HssfError::Format(format!(
                 "Record ID {record_id} out of valid range 1..254"
             )));
