@@ -1,0 +1,8 @@
+[package]
+name = "hssf"
+version = "0.1.0"
+edition = "2024"
+description = "Spec-compliant HSSF v1 binary telemetry stream/file reader and writer"
+license = "MIT"
+
+[dependencies]

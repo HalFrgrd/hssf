@@ -22,6 +22,10 @@ pubspec.lock
 c/tests/test_hssf
 c/tests/test_minimal_writer
 
+# Rust
+target/
+rust/target/
+
 # Editor / OS
 .DS_Store
 *.swp
